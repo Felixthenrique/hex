@@ -1,0 +1,40 @@
+name: Hex CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - run: npm ci
+      - run: npm --prefix frontend ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run deploy:check
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - name: D1 integration
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npx --no-install wrangler d1 migrations apply hex-db --local --persist-to "$RUNNER_TEMP/hex-test"
+          npx --no-install wrangler dev --local --ip 127.0.0.1 --port 15222 --test-scheduled --var HEX_DEVELOPMENT:1 --persist-to "$RUNNER_TEMP/hex-test" > "$RUNNER_TEMP/hex-worker.log" 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true' EXIT
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:15222/api/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:15222/api/health
+          node scripts/test-worker-integration.mjs

@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hex-monitor",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "frontend/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "hex-db",
+    "database_id": "00000000-0000-0000-0000-000000000000",
+    "migrations_dir": "worker/migrations"
+  }],
+  "vars": {
+    "HEX_ALLOWED_HOSTS": "tfelix.dev,nimbo.tfelix.dev",
+    "HEX_ORIGIN": "https://hex.tfelix.dev"
+  },
+  "triggers": { "crons": ["*/5 * * * *"] }
+}
