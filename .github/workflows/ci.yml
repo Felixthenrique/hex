@@ -19,6 +19,7 @@ jobs:
             frontend/package-lock.json
       - run: npm ci
       - run: npm --prefix frontend ci
+      - run: npm run format:check
       - run: npm test
       - run: npm run build
       - run: npm run deploy:check
