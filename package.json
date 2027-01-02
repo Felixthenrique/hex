@@ -9,12 +9,20 @@
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 15221 --test-scheduled --var HEX_DEVELOPMENT:1",
     "db:local": "wrangler d1 migrations apply hex-db --local",
     "deploy:check": "wrangler deploy --dry-run",
-    "local": "node --experimental-strip-types local/start.mjs"
+    "local": "node --experimental-strip-types local/start.mjs",
+    "format": "prettier --write \"frontend/src/**/*.{ts,tsx,css}\" \"worker/src/**/*.ts\" \"local/*.mjs\" \"scripts/*.{cjs,mjs}\"",
+    "format:check": "prettier --check \"frontend/src/**/*.{ts,tsx,css}\" \"worker/src/**/*.ts\" \"local/*.mjs\" \"scripts/*.{cjs,mjs}\""
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
+    "prettier": "^3.6.2",
     "typescript": "5.9",
     "wrangler": "^4.177.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.4"
+    }
+  }
 }

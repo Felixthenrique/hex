@@ -18,8 +18,8 @@
     "migrations_dir": "worker/migrations"
   }],
   "vars": {
-    "HEX_ALLOWED_HOSTS": "tfelix.dev,nimbo.tfelix.dev",
-    "HEX_ORIGIN": "https://hex.tfelix.dev"
+    "HEX_ALLOWED_HOSTS": "",
+    "HEX_ORIGIN": "https://hex.example.com"
   },
   "triggers": { "crons": ["*/5 * * * *"] }
 }
