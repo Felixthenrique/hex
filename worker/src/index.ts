@@ -1,6 +1,7 @@
 import packageInfo from '../../frontend/package.json' with {type:'json'};
 const {version}=packageInfo;
 import { availability, probe, target, type CheckResult, type State } from './probe.ts';
+import { cleanAlerts, discordDestination, dispatchAlerts, enqueueAlert, type Destination } from './alerts.ts';
 
 interface Env {
   DB:D1Database;
@@ -9,6 +10,7 @@ interface Env {
   HEX_ORIGIN:string;
   HEX_OWNER_TOKEN?:string;
   HEX_DEVELOPMENT?:string;
+  HEX_DISCORD_WEBHOOK?:string;
 }
 type MonitorRow={id:string;name:string;url:string;host:string;interval_seconds:number;slow_ms:number;enabled:number;public_visible:number;revision:number;created_at:number;next_check_at:number;lease_token:string|null;current_state:State;last_checked_at:number|null;last_latency_ms:number|null;last_http_status:number|null};
 type CheckRow={monitor_id:string;checked_at:number;state:State;latency_ms:number|null;http_status:number|null;reason:string};
@@ -32,7 +34,7 @@ const check=(c:CheckRow)=>({checkedAt:iso(c.checked_at),state:c.state,latencyMs:
 const incident=(i:IncidentRow)=>({id:i.id,monitorId:i.monitor_id,monitorName:i.monitor_name,kind:i.kind,openedAt:iso(i.opened_at),resolvedAt:iso(i.resolved_at),resolution:i.resolution});
 function json(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});}
 function error(message:string,status=400){return json({message},status);}
-class ApiError extends Error{constructor(message:string,readonly status=400){super(message);}}
+class ApiError extends Error{readonly status:number;constructor(message:string,status=400){super(message);this.status=status;}}
 async function rows<T>(st:D1PreparedStatement){return (await st.all<T>()).results;}
 async function get(db:D1Database,id:string){const m=await db.prepare('SELECT * FROM monitors WHERE id=?').bind(id).first<MonitorRow>(); if(!m)throw new ApiError('Monitor não encontrado.',404);return m;}
 
@@ -137,22 +139,35 @@ async function update(env:Env,id:string,req:Request){
   ]);
   await snapshots(env.DB);return json(monitor(await get(env.DB,id),now));
 }
-async function record(db:D1Database,m:MonitorRow,result:CheckResult,lease:string){
+async function record(db:D1Database,m:MonitorRow,result:CheckResult,lease:string,destination:Destination|null){
   const now=Date.now();
   const guard='id=? AND enabled=1 AND revision=? AND lease_token=?';
   const g=[m.id,m.revision,lease];
   const statements=[db.prepare("INSERT INTO checks(monitor_id,checked_at,state,latency_ms,http_status,reason) SELECT id,?,?,?,?,? FROM monitors WHERE "+guard).bind(now,result.state,result.latencyMs,result.httpStatus,result.reason,...g)];
-  if(result.state==='UP')statements.push(db.prepare("UPDATE incidents SET resolved_at=?,resolution='RECOVERED' WHERE monitor_id=? AND resolved_at IS NULL AND EXISTS(SELECT 1 FROM monitors WHERE "+guard+")").bind(now,m.id,...g));
-  else if(abnormal(result.state)&&abnormal(m.current_state))statements.push(db.prepare("INSERT OR IGNORE INTO incidents(id,monitor_id,kind,opened_at) SELECT ?,id,?,? FROM monitors WHERE "+guard).bind(crypto.randomUUID(),result.state,now,...g));
+  if(result.state==='UP'){
+    if(destination)statements.push(enqueueAlert(db,destination,'RECOVERED',m.id,m.revision,lease,now));
+    statements.push(db.prepare("UPDATE incidents SET resolved_at=?,resolution='RECOVERED' WHERE monitor_id=? AND resolved_at IS NULL AND EXISTS(SELECT 1 FROM monitors WHERE "+guard+")").bind(now,m.id,...g));
+  }else if(abnormal(result.state)&&abnormal(m.current_state)){
+    const incidentId=crypto.randomUUID();
+    statements.push(db.prepare("INSERT OR IGNORE INTO incidents(id,monitor_id,kind,opened_at) SELECT ?,id,?,? FROM monitors WHERE "+guard).bind(incidentId,result.state,now,...g));
+    if(destination)statements.push(enqueueAlert(db,destination,'OPENED',m.id,m.revision,lease,now,incidentId));
+  }
   statements.push(db.prepare("UPDATE monitors SET current_state=?,last_checked_at=?,last_latency_ms=?,last_http_status=?,next_check_at=MAX(next_check_at,?),lease_token=NULL WHERE "+guard).bind(result.state,now,result.latencyMs,result.httpStatus,result.retryAt??0,...g));
   await db.batch(statements);
 }
-export async function runChecks(env:Env,scheduledTime=Date.now()){
+export async function runChecks(env:Env,scheduledTime=Date.now(),fetcher:typeof fetch=fetch){
   const now=Number.isFinite(scheduledTime)&&scheduledTime>0?Math.min(Date.now(),scheduledTime):Date.now(),lease=crypto.randomUUID();
+  const destination=await discordDestination(env.HEX_DISCORD_WEBHOOK);
   const due=await rows<MonitorRow>(env.DB.prepare('UPDATE monitors SET lease_token=?,next_check_at=?+interval_seconds*1000 WHERE id IN(SELECT id FROM monitors WHERE enabled=1 AND next_check_at<=? ORDER BY next_check_at LIMIT 10) RETURNING *').bind(lease,now,now));
-  await Promise.all(due.map(async m=>record(env.DB,m,await probe(m.url,env.HEX_ALLOWED_HOSTS,m.slow_ms),lease)));
+  await Promise.all(due.map(async m=>record(env.DB,m,await probe(m.url,env.HEX_ALLOWED_HOSTS,m.slow_ms,fetcher),lease,destination)));
   await env.DB.prepare('DELETE FROM checks WHERE checked_at<?').bind(Date.now()-30*DAY).run();
   await snapshots(env.DB);
+  // Monitoring results and snapshots remain independent of Discord delivery.
+  // Always clean retained records, including after a webhook is disabled.
+  try{
+    await cleanAlerts(env.DB,Date.now());
+    if(destination)await dispatchAlerts(env.DB,destination,fetcher);
+  }catch{console.error('Hex alert queue processing failed');}
 }
 export default {
   async fetch(req,env):Promise<Response>{
