@@ -7,7 +7,7 @@ const MAX_PER_CRON = 4;
 const MAX_PENDING = 200;
 const LEASE = 120_000;
 
-export type Destination = { url: string; fingerprint: string };
+export type Destination = { url: string; fingerprint: string; brandOrigin?: string };
 type AlertEvent = 'OPENED' | 'RECOVERED';
 type AlertRow = {
   id: string;
@@ -22,7 +22,10 @@ type AlertRow = {
   lease_token: string;
 };
 
-export async function discordDestination(secret: string | undefined): Promise<Destination | null> {
+export async function discordDestination(
+  secret: string | undefined,
+  origin?: string,
+): Promise<Destination | null> {
   // Require the official canonical HTTPS URL; reject queries, redirectors, ports,
   // alternate hosts, paths, user-info, and any percent-encoded segments.
   if (
@@ -33,8 +36,24 @@ export async function discordDestination(secret: string | undefined): Promise<De
   const digest = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)),
   );
+  let brandOrigin: string | undefined;
+  try {
+    const site = new URL(origin ?? '');
+    if (
+      site.protocol === 'https:' &&
+      !site.username &&
+      !site.password &&
+      site.pathname === '/' &&
+      !site.search &&
+      !site.hash
+    )
+      brandOrigin = site.origin;
+  } catch {
+    // Local installations have no public image URLs.
+  }
   return {
     url: secret + '?wait=true',
+    brandOrigin,
     fingerprint: Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join(''),
   };
 }
@@ -101,39 +120,61 @@ export async function cleanAlerts(db: D1Database, now: number) {
 function escapeDiscordName(name: string) {
   return name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\\`*_{}\[\]()<>|~]/g, '\\$&');
 }
-function discordMessage(row: AlertRow) {
+function durationLabel(start: number, end: number) {
+  const seconds = Math.max(0, Math.floor((end - start) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}min`;
+}
+
+function discordMessage(row: AlertRow, brandOrigin?: string) {
   const recovered = row.event === 'RECOVERED';
+  const state = recovered ? 'online' : row.kind === 'DOWN' ? 'offline' : 'slow';
+  const appearance = {
+    online: { title: '🟢 Serviço recuperado', color: 0x6edca3 },
+    offline: { title: '🔴 Serviço indisponível', color: 0xf43e49 },
+    slow: { title: '🟠 Lentidão detectada', color: 0xffb84c },
+  }[state];
+  const timestamp = (value: number) => `<t:${Math.floor(value / 1000)}:F>`;
+  const fields = [
+    { name: 'Serviço', value: escapeDiscordName(row.monitor_name), inline: false },
+    {
+      name: recovered ? 'Início do incidente' : 'Confirmado em',
+      value: timestamp(row.opened_at),
+      inline: true,
+    },
+    ...(recovered
+      ? [
+          { name: 'Recuperado em', value: timestamp(row.occurred_at), inline: true },
+          {
+            name: 'Duração do incidente',
+            value: durationLabel(row.opened_at, row.occurred_at),
+            inline: true,
+          },
+        ]
+      : []),
+  ];
   return {
     username: 'Hex',
     allowed_mentions: { parse: [] },
     embeds: [
       {
-        title: recovered
-          ? 'Serviço recuperado'
-          : row.kind === 'DOWN'
-            ? 'Indisponibilidade confirmada'
-            : 'Instabilidade confirmada',
-        color: recovered ? 0x299c70 : row.kind === 'DOWN' ? 0xcb3038 : 0xdca54a,
+        ...appearance,
+        ...(brandOrigin
+          ? {
+              url: `${brandOrigin}/#/status`,
+              thumbnail: { url: `${brandOrigin}/brand/discord-${state}.png` },
+            }
+          : {}),
         description: recovered
-          ? 'A Hex confirmou que o serviço voltou a responder normalmente.'
-          : 'A Hex confirmou o incidente após duas checagens anormais consecutivas.',
-        fields: [
-          { name: 'Serviço', value: escapeDiscordName(row.monitor_name), inline: true },
-          {
-            name: recovered ? 'Início do incidente' : 'Confirmado em',
-            value: `<t:${Math.floor(row.opened_at / 1000)}:F>`,
-            inline: true,
-          },
-          ...(recovered
-            ? [
-                {
-                  name: 'Recuperado em',
-                  value: `<t:${Math.floor(row.occurred_at / 1000)}:F>`,
-                  inline: true,
-                },
-              ]
-            : []),
-        ],
+          ? 'Tudo em boas patas novamente. O serviço voltou a responder normalmente.'
+          : row.kind === 'DOWN'
+            ? 'A Hex confirmou uma falha após duas checagens consecutivas.'
+            : 'O serviço respondeu acima do limite configurado em checagens consecutivas.',
+        fields,
+        footer: { text: 'HEX · Monitoramento de aplicações' },
         timestamp: new Date(row.occurred_at).toISOString(),
       },
     ],
@@ -156,7 +197,7 @@ async function deliver(
       redirect: 'manual',
       signal: AbortSignal.timeout(5000),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(discordMessage(row)),
+      body: JSON.stringify(discordMessage(row, destination.brandOrigin)),
     });
   } catch {
     return { state: 'UNCERTAIN', reason: 'NETWORK_OR_TIMEOUT' };
