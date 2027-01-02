@@ -38,3 +38,22 @@ jobs:
           done
           curl -fsS http://127.0.0.1:15222/api/health
           node scripts/test-worker-integration.mjs
+  native-local:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - run: npm ci
+      - run: npm --prefix frontend ci
+      - run: npm test
+      - run: npm run build

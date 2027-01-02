@@ -107,6 +107,8 @@ function ActivityDetails({monitors}:{monitors:Summary[]}){
  return <div className="overview-detail-grid"><section><div className="section-line"><h2>Últimas checagens</h2><span className="mini">{recent.length} registros recentes</span></div>{recent.length?<div className="check-log">{recent.map((c,i)=><a className="check-log-row" href={'#/monitores/'+c.monitor.id} key={c.monitor.id+c.checkedAt+i}><span><strong>{c.monitor.name}</strong><small>{date(c.checkedAt)}{isNumber(c.httpStatus)?' · HTTP '+c.httpStatus:''}</small></span><StateLabel state={c.state}/><span className="latency">{ms(c.latencyMs)}</span></a>)}</div>:<p className="empty-text">Ainda não há checagens registradas.</p>}</section><section><div className="section-line"><h2>Agenda de verificação</h2><span className="mini">{scheduled.length} ativos com horário</span></div>{scheduled.length?<div className="check-log">{scheduled.map(({monitor:m})=><a className="check-log-row schedule-row" href={'#/monitores/'+m.id} key={m.id}><span><strong>{m.name}</strong><small>A cada {m.intervalSeconds/60} min · última {time(m.lastCheckedAt)}</small></span><span className="latency"><strong>{time(m.nextCheckAt)}</strong><small>{date(m.nextCheckAt)}</small></span><ChevronRight size={15}/></a>)}</div>:<p className="empty-text">Nenhuma checagem futura agendada.</p>}<div className="health-summary"><h3>Estado detalhado</h3>{(['UP','SLOW','DOWN','PENDING','BACKOFF','RESTRICTED','REDIRECT','BLOCKED','PAUSED'] as State[]).map(state=>({state,value:monitors.filter(m=>(m.monitor.state||'PENDING')===state).length})).filter(s=>s.value>0).map(({state,value})=><div key={state}><StateLabel state={state}/><strong>{value}</strong></div>)}{!monitors.length&&<p className="mini">Sem monitores cadastrados.</p>}</div></section></div>
 }
 function OverviewPage(){
+ const isLocal=['127.0.0.1','localhost'].includes(location.hostname);
+ const github='https://github.com/Felixthenrique/hex#instalação-local';
  const {data,error}=useData<PublicStatus>('/status');
  const monitors=data?.monitors??[];
  const online=monitors.filter(m=>m.state==='UP').length;
@@ -149,7 +151,7 @@ function OverviewPage(){
    <div className="story-intro">
     <h1>A <span>Hex</span> fica de olho nos seus sites.</h1>
     <p>Acompanhe a disponibilidade, o tempo de resposta e o histórico de falhas dos seus projetos. Sem precisar abrir cada site para saber se está tudo bem.</p>
-    <div className="story-actions"><a href="#/monitores" className="story-primary">Acessar monitores <ArrowRight size={17}/></a><a href="#conheca" className="story-secondary" onClick={e=>{e.preventDefault();document.getElementById('conheca')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}}>Conhecer a Hex <ChevronDown size={17}/></a></div>
+    <div className="story-actions"><a href={isLocal?"#/monitores":github} className="story-primary">{isLocal?"Acessar monitores":"Instalar a Hex"} <ArrowRight size={17}/></a><a href="#conheca" className="story-secondary" onClick={e=>{e.preventDefault();document.getElementById('conheca')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}}>Conhecer a Hex <ChevronDown size={17}/></a></div>
    </div>
   </section>
   <section id="conheca" className="story-showcase story-container">
@@ -167,7 +169,7 @@ function OverviewPage(){
   </section>
   <div className="story-paper-band"><div className="story-marquee" aria-hidden="true"><div>{Array.from({length:8},(_,i)=><span key={i}><img src="/brand/hex-wordmark-outline.svg" alt=""/><b>✦</b></span>)}</div></div>
   <section className="story-process story-container">
-   <div className="section-intro" data-reveal><h2>Enquanto você cria,<br/><span>a Hex monitora.</span></h2><p>Uma rotina de verificação que continua mesmo quando você não está conferindo o painel.</p><a href="#/novo" className="feature-link">Adicionar um monitor <ArrowRight size={15}/></a></div>
+   <div className="section-intro" data-reveal><h2>Enquanto você cria,<br/><span>a Hex monitora.</span></h2><p>Uma rotina de verificação que continua mesmo quando você não está conferindo o painel.</p><a href={isLocal?"#/novo":github} className="feature-link">{isLocal?"Adicionar um monitor":"Código e instalação"} <ArrowRight size={15}/></a></div>
    <div className="process-steps" data-reveal>
     <article><span className="process-number">01</span><div className="process-pose"><img src="/brand/cat-guardian.svg" alt="" aria-hidden="true"/></div><div><h3>Configure o monitor</h3><p>Adicione um endereço HTTPS autorizado e escolha a frequência das verificações.</p></div></article>
     <article><span className="process-number">02</span><div className="process-pose"><Cat state="SLOW" art/></div><div><h3>A Hex checa</h3><p>Ela consulta a resposta do serviço e registra os resultados de cada checagem.</p></div></article>
@@ -190,7 +192,7 @@ function OverviewPage(){
    </article>
   </section>
   <section className="story-end story-container" data-reveal>
-   <div><h2>Seu próximo projeto.<br/><span>Sob os olhos da Hex.</span></h2><p>Comece cadastrando um domínio autorizado. A Hex acompanha as verificações enquanto você dedica seu tempo ao que constrói.</p><div className="end-actions"><a href="#/novo" className="story-primary">Novo monitor <Plus size={17}/></a><a href="#/monitores" className="story-secondary">Meus monitores <ArrowRight size={17}/></a></div></div>
+   <div><h2>Seu próximo projeto.<br/><span>Sob os olhos da Hex.</span></h2><p>Comece cadastrando um domínio autorizado. A Hex acompanha as verificações enquanto você dedica seu tempo ao que constrói.</p><div className="end-actions"><a href={isLocal?"#/novo":github} className="story-primary">{isLocal?"Novo monitor":"Instalar a Hex"} {isLocal?<Plus size={17}/>:<ArrowUpRight size={17}/>}</a><a href={isLocal?"#/monitores":"#/status"} className="story-secondary">{isLocal?"Meus monitores":"Ver status ao vivo"} <ArrowRight size={17}/></a></div></div>
    <div className="end-character"><img src="/brand/cat-offline.svg" alt="A Hex de quatro patas, com as asas abertas"/><span>Seus sites estão em boas patas.</span></div>
   </section>
  </main>

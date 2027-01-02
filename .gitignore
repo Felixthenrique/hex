@@ -18,3 +18,10 @@
 *.db
 *.pem
 *.key
+
+wrangler.production.jsonc
+/.hex-local/
+*.sqlite-wal
+*.sqlite-shm
+
+/DESIGN.md

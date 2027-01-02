@@ -5,14 +5,16 @@
   "type": "module",
   "scripts": {
     "build": "npm --prefix frontend run build && tsc -p worker/tsconfig.json",
-    "test": "node --experimental-strip-types --test worker/src/*.test.ts",
+    "test": "node --experimental-strip-types --test worker/src/*.test.ts local/*.test.mjs",
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 15221 --test-scheduled --var HEX_DEVELOPMENT:1",
     "db:local": "wrangler d1 migrations apply hex-db --local",
-    "deploy:check": "wrangler deploy --dry-run"
+    "deploy:check": "wrangler deploy --dry-run",
+    "local": "node --experimental-strip-types local/start.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
     "typescript": "5.9",
     "wrangler": "^4.177.0"
-  }
+  },
+  "license": "MIT"
 }

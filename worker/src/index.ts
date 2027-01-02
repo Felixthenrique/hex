@@ -10,6 +10,7 @@ interface Env {
   HEX_ORIGIN:string;
   HEX_OWNER_TOKEN?:string;
   HEX_DEVELOPMENT?:string;
+  HEX_RUNTIME?:'node-sqlite';
   HEX_DISCORD_WEBHOOK?:string;
 }
 type MonitorRow={id:string;name:string;url:string;host:string;interval_seconds:number;slow_ms:number;enabled:number;public_visible:number;revision:number;created_at:number;next_check_at:number;lease_token:string|null;current_state:State;last_checked_at:number|null;last_latency_ms:number|null;last_http_status:number|null};
@@ -174,7 +175,7 @@ export default {
     const path=new URL(req.url).pathname;
     if(!path.startsWith('/api/'))return env.ASSETS.fetch(req);
     try{
-      if(req.method==='GET'&&path==='/api/health')return json({status:'ok',version,runtime:'cloudflare-worker'});
+      if(req.method==='GET'&&path==='/api/health')return json({status:'ok',version,runtime:env.HEX_RUNTIME==='node-sqlite'?'node-sqlite':'cloudflare-worker'});
       if(req.method==='GET'&&path==='/api/status'){
         const data=await snapshot(env.DB,'status');
         // Check current visibility even if a previous snapshot regeneration failed.
