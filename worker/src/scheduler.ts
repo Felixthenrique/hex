@@ -15,7 +15,7 @@ export async function runChecks(
         ? Math.min(Date.now(), scheduledTime)
         : Date.now(),
     lease = crypto.randomUUID();
-  const destination = await discordDestination(env.HEX_DISCORD_WEBHOOK);
+  const destination = await discordDestination(env.HEX_DISCORD_WEBHOOK, env.HEX_ORIGIN);
   const due = await rows<MonitorRow>(
     env.DB.prepare(
       'UPDATE monitors SET lease_token=?,next_check_at=?+interval_seconds*1000 WHERE id IN(SELECT id FROM monitors WHERE enabled=1 AND next_check_at<=? ORDER BY next_check_at LIMIT 10) RETURNING *',

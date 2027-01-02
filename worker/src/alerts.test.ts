@@ -111,6 +111,15 @@ function queue(
 test('webhook requires canonical official HTTPS and hides the credential from D1', async () => {
   assert.ok(destination.url.endsWith('?wait=true'));
   assert.match(destination.fingerprint, /^[a-f0-9]{64}$/);
+  assert.equal((await discordDestination(fake, 'http://127.0.0.1:15221'))?.brandOrigin, undefined);
+  assert.equal(
+    (await discordDestination(fake, 'https://hex.example.com/'))?.brandOrigin,
+    'https://hex.example.com',
+  );
+  assert.equal(
+    (await discordDestination(fake, 'https://hex.example.com/'))?.fingerprint,
+    destination.fingerprint,
+  );
   for (const invalid of [
     undefined,
     fake + '?x=1',
@@ -134,7 +143,15 @@ test('real scheduler queues only confirmed opening and recovery; no retroactive,
   const f = fixture();
   try {
     let status = 503;
-    const sent: Record<string, unknown>[] = [];
+    const sent: {
+      embeds: {
+        title: string;
+        color: number;
+        url?: string;
+        thumbnail?: { url: string };
+        fields: { name: string; value: string }[];
+      }[];
+    }[] = [];
     const fetcher = async (url: unknown, opts?: RequestInit) => {
       if (String(url).startsWith('https://discord.com/')) {
         assert.equal(url, destination.url);
@@ -157,6 +174,12 @@ test('real scheduler queues only confirmed opening and recovery; no retroactive,
     await cron();
     assert.equal(f.count(), 1);
     assert.equal(sent.length, 1);
+    const openedEmbed = sent[0].embeds[0];
+    assert.equal(openedEmbed.title, '🔴 Serviço indisponível');
+    assert.equal(openedEmbed.color, 0xf43e49);
+    assert.equal(openedEmbed.thumbnail?.url, 'https://hex.example.com/brand/discord-offline.png');
+    assert.equal(openedEmbed.url, 'https://hex.example.com/#/status');
+    assert.ok(!JSON.stringify(openedEmbed).includes('https://example.com/'));
     assert.equal(f.list()[0].status, 'SENT');
     await cron();
     assert.equal(f.count(), 1);
@@ -165,6 +188,15 @@ test('real scheduler queues only confirmed opening and recovery; no retroactive,
     await cron();
     assert.equal(f.count(), 2);
     assert.equal(sent.length, 2);
+    const recoveredEmbed = sent[1].embeds[0];
+    assert.equal(recoveredEmbed.title, '🟢 Serviço recuperado');
+    assert.equal(recoveredEmbed.color, 0x6edca3);
+    assert.equal(recoveredEmbed.thumbnail?.url, 'https://hex.example.com/brand/discord-online.png');
+    assert.ok(
+      recoveredEmbed.fields.some(
+        (field: { name: string }) => field.name === 'Duração do incidente',
+      ),
+    );
     await cron();
     assert.equal(f.count(), 2);
     assert.equal(sent.length, 2);
