@@ -3,23 +3,13 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import worker, { runChecks } from '../worker/src/index.ts';
-import { target } from '../worker/src/probe.ts';
+import { localPolicy } from './policy.mjs';
 
 const defaultAssets = fileURLToPath(new URL('../frontend/dist/', import.meta.url));
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.ico':'image/x-icon','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8','.json':'application/json'};
 const safeHeaders = {'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
 const errorResponse = (message,status) => Response.json({message},{status,headers:safeHeaders});
 
-export function validateHosts(value) {
-  if(typeof value !== 'string') throw new Error('Informe os domínios HTTPS autorizados.');
-  const hosts = [...new Set(value.split(',').map(h => h.trim().toLowerCase()).filter(Boolean))];
-  if(hosts.length > 30 || !hosts.length) throw new Error('Informe de 1 a 30 domínios HTTPS autorizados, separados por vírgula.');
-  for(const host of hosts) {
-    const url = target('https://' + host, host);
-    if(url.hostname !== host || url.pathname !== '/') throw new Error('Informe apenas o domínio, sem URL, porta ou caminho.');
-  }
-  return hosts;
-}
 
 function assets(root) {
   root=resolve(root);
@@ -52,10 +42,9 @@ async function readBody(req) {
   }
   return Buffer.concat(chunks);
 }
-export async function startLocalRuntime({db,hosts,port=15221,assetRoot=defaultAssets,fetcher=fetch,webhook,schedule=true}) {
-  const allowlist=validateHosts(hosts.join(',')).join(',');
+export async function startLocalRuntime({db,port=15221,assetRoot=defaultAssets,fetcher=fetch,webhook,schedule=true,resolver,transport,clock}) {
   let current=null, timer=null, stopping=false;
-  const env={DB:db,ASSETS:assets(assetRoot),HEX_ALLOWED_HOSTS:allowlist,HEX_ORIGIN:'',HEX_DEVELOPMENT:'1',HEX_RUNTIME:'node-sqlite',HEX_DISCORD_WEBHOOK:webhook};
+  const env={DB:db,ASSETS:assets(assetRoot),HEX_ALLOWED_HOSTS:'',HEX_LOCAL_POLICY:localPolicy(db,{resolver,transport,clock}),HEX_ORIGIN:'',HEX_DEVELOPMENT:'1',HEX_RUNTIME:'node-sqlite',HEX_DISCORD_WEBHOOK:webhook};
   const server=createServer(async(req,res)=>{
     try {
       const p=server.address()?.port;

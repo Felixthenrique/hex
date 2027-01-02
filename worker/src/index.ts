@@ -11,9 +11,19 @@ interface Env {
   HEX_OWNER_TOKEN?:string;
   HEX_DEVELOPMENT?:string;
   HEX_RUNTIME?:'node-sqlite';
+  HEX_LOCAL_POLICY?:LocalPolicy;
   HEX_DISCORD_WEBHOOK?:string;
 }
 type MonitorRow={id:string;name:string;url:string;host:string;interval_seconds:number;slow_ms:number;enabled:number;public_visible:number;revision:number;created_at:number;next_check_at:number;lease_token:string|null;current_state:State;last_checked_at:number|null;last_latency_ms:number|null;last_http_status:number|null};
+// The native launcher injects these functions. A hosted Worker cannot opt into
+// local network monitoring using request parameters or secret strings.
+type LocalPolicy={
+  prepare(input:unknown):Promise<{url:URL;metadata?:(id:string)=>D1PreparedStatement}>;
+  probe(monitor:MonitorRow):Promise<CheckResult>;
+  verification(id:string):Promise<unknown>;
+  verify(monitor:MonitorRow):Promise<{status:number;message?:string;verification?:unknown}>;
+};
+const localPolicy=(env:Env)=>env.HEX_RUNTIME==='node-sqlite'&&typeof env.HEX_LOCAL_POLICY?.prepare==='function'?env.HEX_LOCAL_POLICY:undefined;
 type CheckRow={monitor_id:string;checked_at:number;state:State;latency_ms:number|null;http_status:number|null;reason:string};
 type IncidentRow={id:string;monitor_id:string;monitor_name:string;kind:'SLOW'|'DOWN';opened_at:number;resolved_at:number|null;resolution:string|null};
 type CountRow={monitor_id:string;total_checks:number;up:number;down:number;total_latency:number;latency_count:number};
@@ -109,7 +119,7 @@ async function snapshot(db:D1Database,name:'overview'|'status'){
   }
   return data;
 }
-async function detail(db:D1Database,id:string){
+async function detail(db:D1Database,id:string,policy?:LocalPolicy){
   const m=await get(db,id),now=Date.now();
   const res=await db.batch([
     db.prepare("SELECT COUNT(*) AS total_checks,SUM(CASE WHEN state IN ('UP','SLOW') THEN 1 ELSE 0 END) up,SUM(CASE WHEN state='DOWN' THEN 1 ELSE 0 END) down FROM checks WHERE monitor_id=? AND checked_at>=?").bind(id,now-DAY),
@@ -118,15 +128,18 @@ async function detail(db:D1Database,id:string){
   ]);
   const c=res[0].results[0] as {up:number|null;down:number|null;total_checks:number};const up=c.up??0,down=c.down??0;
   const history=(res[1].results as CheckRow[]).map(check);
-  return {summary:{monitor:monitor(m,now),checks:history.slice(-42),uptime:availability(up,down),measuredChecks:up+down,totalChecks:c.total_checks},history,incidents:(res[2].results as IncidentRow[]).map(incident)};
+  return {summary:{monitor:monitor(m,now),checks:history.slice(-42),uptime:availability(up,down),measuredChecks:up+down,totalChecks:c.total_checks},history,incidents:(res[2].results as IncidentRow[]).map(incident),...(policy?{verification:await policy.verification(id)}:{})};
 }
 async function create(env:Env,req:Request){
   const f=formatInput(await body(req));
-  let url:URL;try{url=target(f.url,env.HEX_ALLOWED_HOSTS);}catch(e){throw new ApiError((e as Error).message);}
-  const id=crypto.randomUUID(),now=Date.now();
+  let registration:{url:URL;metadata?:(id:string)=>D1PreparedStatement};
+  const policy=localPolicy(env);
+  try{registration=policy?await policy.prepare(f.url):{url:target(f.url,env.HEX_ALLOWED_HOSTS)};}catch(e){throw new ApiError((e as Error).message);}
+  const {url,metadata}=registration,id=crypto.randomUUID(),now=Date.now();
   try{
-    const r=await env.DB.prepare('INSERT INTO monitors(id,name,url,host,interval_seconds,slow_ms,public_visible,created_at,next_check_at) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM monitors)<10').bind(id,f.name,url.toString(),url.hostname,f.interval,f.slow,f.pub,now,now).run();
-    if(!r.meta.changes)throw new ApiError('Limite de 10 monitores nesta versão.');
+    const insert=env.DB.prepare('INSERT INTO monitors(id,name,url,host,interval_seconds,slow_ms,public_visible,created_at,next_check_at) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM monitors)<10 RETURNING id').bind(id,f.name,url.toString(),url.hostname,f.interval,f.slow,f.pub,now,now);
+    const inserted=metadata?(await env.DB.batch([insert,metadata(id)]))[0].results[0]:await insert.first<{id:string}>();
+    if(!inserted)throw new ApiError('Limite de 10 monitores nesta versão.');
   }catch(e){if(e instanceof ApiError)throw e;if(String(e).includes('UNIQUE constraint failed'))throw new ApiError('Já existe um monitor para esse domínio.',409);throw e;}
   await snapshots(env.DB);return json(monitor(await get(env.DB,id),Date.now()),201);
 }
@@ -160,7 +173,8 @@ export async function runChecks(env:Env,scheduledTime=Date.now(),fetcher:typeof 
   const now=Number.isFinite(scheduledTime)&&scheduledTime>0?Math.min(Date.now(),scheduledTime):Date.now(),lease=crypto.randomUUID();
   const destination=await discordDestination(env.HEX_DISCORD_WEBHOOK);
   const due=await rows<MonitorRow>(env.DB.prepare('UPDATE monitors SET lease_token=?,next_check_at=?+interval_seconds*1000 WHERE id IN(SELECT id FROM monitors WHERE enabled=1 AND next_check_at<=? ORDER BY next_check_at LIMIT 10) RETURNING *').bind(lease,now,now));
-  await Promise.all(due.map(async m=>record(env.DB,m,await probe(m.url,env.HEX_ALLOWED_HOSTS,m.slow_ms,fetcher),lease,destination)));
+  const policy=localPolicy(env);
+  await Promise.all(due.map(async m=>record(env.DB,m,policy?await policy.probe(m):await probe(m.url,env.HEX_ALLOWED_HOSTS,m.slow_ms,fetcher),lease,destination)));
   await env.DB.prepare('DELETE FROM checks WHERE checked_at<?').bind(Date.now()-30*DAY).run();
   await snapshots(env.DB);
   // Monitoring results and snapshots remain independent of Discord delivery.
@@ -187,8 +201,16 @@ export default {
       if(req.method==='GET'&&path==='/api/overview')return json(await snapshot(env.DB,'overview'));
       if(req.method==='GET'&&path==='/api/incidents')return json((await rows<IncidentRow>(env.DB.prepare('SELECT i.*,m.name AS monitor_name FROM incidents i JOIN monitors m ON m.id=i.monitor_id ORDER BY i.opened_at DESC LIMIT 100'))).map(incident));
       if(req.method==='POST'&&path==='/api/monitors'){mutationAllowed(req,env);return await create(env,req);}
+      const verification=path.match(/^\/api\/monitors\/([0-9a-f-]{36})\/verify$/);
+      if(verification&&req.method==='POST'){
+        const policy=localPolicy(env);if(!policy)return error('Verificação de rede privada indisponível neste ambiente.',404);
+        mutationAllowed(req,env);
+        const result=await policy.verify(await get(env.DB,verification[1]));
+        if(result.status===200)await snapshots(env.DB);
+        return json(result.status===200?result.verification:{message:result.message},result.status);
+      }
       const match=path.match(/^\/api\/monitors\/([0-9a-f-]{36})$/);
-      if(match){if(req.method==='GET')return json(await detail(env.DB,match[1]));if(req.method==='PATCH'){mutationAllowed(req,env);return await update(env,match[1],req);}}
+      if(match){if(req.method==='GET')return json(await detail(env.DB,match[1],localPolicy(env)));if(req.method==='PATCH'){mutationAllowed(req,env);return await update(env,match[1],req);}}
       return error('Rota não encontrada.',404);
     }catch(e){if(e instanceof ApiError)return error(e.message,e.status);console.error('Hex request failed',e);return error('Não foi possível concluir a operação.',500);}
   },

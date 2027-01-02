@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {availability,classify,probe,target} from './probe.ts';
-const allowed='tfelix.dev,nimbo.tfelix.dev';
+const allowed='example.com,example.org';
 test('exact allowlist and HTTPS only',()=>{
-  assert.equal(target('https://tfelix.dev/',allowed).hostname,'tfelix.dev');
-  for(const u of ['http://tfelix.dev','https://127.0.0.1','https://tfelix.dev.evil.com','https://tfelix.dev@evil.com','https://tfelix.dev:444','https://tfelix.dev/?token=x','https://tfelix.dev/#a'])assert.throws(()=>target(u,allowed));
+  assert.equal(target('https://example.com/',allowed).hostname,'example.com');
+  for(const u of ['http://example.com','https://127.0.0.1','https://example.com.evil.com','https://example.com@evil.com','https://example.com:444','https://example.com/?token=x','https://example.com/#a'])assert.throws(()=>target(u,allowed));
 });
 test('HTTP status classification and backoff',()=>{
   assert.equal(classify(200,100,1000,null).state,'UP');
@@ -17,7 +17,7 @@ test('HTTP status classification and backoff',()=>{
 test('probe does not follow redirects or fetch disallowed destinations',async()=>{
   let calls=0;
   const fetcher=async(_url:unknown,options?:RequestInit)=>{calls++;assert.equal(options?.redirect,'manual');assert.equal(options?.method,'HEAD');return new Response(null,{status:302,headers:{Location:'https://127.0.0.1/'}});};
-  assert.equal((await probe('https://tfelix.dev',allowed,1000,fetcher as typeof fetch)).state,'REDIRECT');
+  assert.equal((await probe('https://example.com',allowed,1000,fetcher as typeof fetch)).state,'REDIRECT');
   assert.equal((await probe('https://evil.com',allowed,1000,fetcher as typeof fetch)).state,'BLOCKED');
   assert.equal(calls,1);
 });

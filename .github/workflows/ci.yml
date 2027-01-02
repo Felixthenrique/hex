@@ -29,7 +29,8 @@ jobs:
           WRANGLER_SEND_METRICS: 'false'
         run: |
           npx --no-install wrangler d1 migrations apply hex-db --local --persist-to "$RUNNER_TEMP/hex-test"
-          npx --no-install wrangler dev --local --ip 127.0.0.1 --port 15222 --test-scheduled --var HEX_DEVELOPMENT:1 --persist-to "$RUNNER_TEMP/hex-test" > "$RUNNER_TEMP/hex-worker.log" 2>&1 &
+          npx --no-install wrangler d1 execute hex-db --local --persist-to "$RUNNER_TEMP/hex-test" --command "INSERT INTO monitors(id,name,url,host,interval_seconds,slow_ms,created_at,next_check_at) VALUES('20000000-0000-4000-8000-000000000001','Blocked fixture','https://blocked.invalid/','blocked.invalid',300,1000,unixepoch()*1000,0);"
+          npx --no-install wrangler dev --name hex-monitor-integration --local --ip 127.0.0.1 --port 15222 --test-scheduled --var HEX_DEVELOPMENT:1 --var HEX_ALLOWED_HOSTS:example.com,example.org --persist-to "$RUNNER_TEMP/hex-test" > "$RUNNER_TEMP/hex-worker.log" 2>&1 &
           PID=$!
           trap 'kill "$PID" || true' EXIT
           for i in {1..60}; do

@@ -13,7 +13,7 @@ export function target(input:unknown,allowlist:string):URL{
   // redirects, user-info, custom ports, fragments or queries are accepted.
   if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||url.search||
       !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(url.hostname)||!hosts.has(url.hostname)||
-      /^\d+(?:\.\d+){3}$/.test(url.hostname)||url.hostname.endsWith('.local'))
+      /^\d+(?:\.\d+){3}$/.test(url.hostname)||url.hostname.endsWith('.local')||url.hostname==='localhost'||url.hostname.endsWith('.localhost')||url.hostname.endsWith('.internal'))
     throw new Error('URL fora da lista de domínios HTTPS autorizados.');
   return url;
 }

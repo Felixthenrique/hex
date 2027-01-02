@@ -40,6 +40,3 @@ CREATE TABLE incidents (
 CREATE UNIQUE INDEX incidents_open_idx ON incidents(monitor_id) WHERE resolved_at IS NULL;
 CREATE INDEX incidents_time_idx ON incidents(opened_at DESC);
 CREATE TABLE snapshots (name TEXT PRIMARY KEY, generated_at INTEGER NOT NULL, payload TEXT NOT NULL);
-INSERT INTO monitors(id,name,url,host,interval_seconds,slow_ms,public_visible,created_at,next_check_at) VALUES
- ('8c8c3342-11b0-4a39-b4e2-000000000001','Portfólio','https://tfelix.dev/','tfelix.dev',300,1000,1,unixepoch()*1000,0),
- ('8c8c3342-11b0-4a39-b4e2-000000000002','Nimbo','https://nimbo.tfelix.dev/','nimbo.tfelix.dev',300,1000,1,unixepoch()*1000,0);

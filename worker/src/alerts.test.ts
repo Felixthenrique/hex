@@ -19,6 +19,7 @@ class Statement {
 function fixture(){
   const sql=new DatabaseSync(':memory:');
   for(const migration of ['0001_monitoring.sql','0002_discord_alerts.sql'])sql.exec(readFileSync(new URL('../migrations/'+migration,import.meta.url),'utf8'));
+  sql.prepare('INSERT INTO monitors(id,name,url,host,interval_seconds,slow_ms,public_visible,created_at,next_check_at) VALUES(?,?,?,?,?,?,?,?,?)').run('10000000-0000-4000-8000-000000000001','Example','https://example.com/','example.com',300,1000,1,Date.now(),0);
   const db={
     prepare:(s:string)=>new Statement(sql,s),
     async batch(statements:Statement[]){sql.exec('BEGIN');try{const results=statements.map(s=>({results:sql.prepare(s.sql).all(...s.values)}));sql.exec('COMMIT');return results;}catch(e){sql.exec('ROLLBACK');throw e;}}
@@ -34,7 +35,7 @@ const fake='https://discord.com/api/webhooks/123456789012345678/'+('x'.repeat(68
 const recipient=await discordDestination(fake);
 assert.ok(recipient);
 const destination=recipient;
-const env=(db:D1Database,secret?:string)=>({DB:db,ASSETS:{} as Fetcher,HEX_ALLOWED_HOSTS:'tfelix.dev,nimbo.tfelix.dev',HEX_ORIGIN:'https://hex.tfelix.dev',HEX_DEVELOPMENT:'1',HEX_DISCORD_WEBHOOK:secret});
+const env=(db:D1Database,secret?:string)=>({DB:db,ASSETS:{} as Fetcher,HEX_ALLOWED_HOSTS:'example.com,example.org',HEX_ORIGIN:'https://hex.example.com',HEX_DEVELOPMENT:'1',HEX_DISCORD_WEBHOOK:secret});
 function queue(f:ReturnType<typeof fixture>,event:'OPENED'|'RECOVERED'='OPENED',overrides:{at?:number;name?:string;incidentId?:string}={}){
   const at=overrides.at??Date.now(),incidentId=overrides.incidentId??crypto.randomUUID(),lease=crypto.randomUUID();
   f.sql.prepare('UPDATE monitors SET lease_token=?,name=? WHERE id=?').run(lease,overrides.name??'Portfólio',f.monitor);

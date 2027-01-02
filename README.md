@@ -18,23 +18,30 @@ cd hex
 npm ci
 npm --prefix frontend ci
 npm run build
-npm run local -- --hosts meusite.dev,api.meusite.dev
+npm run local
 ```
 
-Substitua `meusite.dev,api.meusite.dev` por domínios HTTPS que você tem autorização para monitorar. Use somente os nomes dos domínios, sem `https://`, porta ou caminho. Essa lista não cadastra os monitores: ela autoriza os endereços que poderão ser adicionados na interface.
-
 1. Abra **http://127.0.0.1:15221**.
-2. Entre em **Monitores → Novo monitor**. Escolha um nome, o endereço HTTPS autorizado, o intervalo e o limite de latência.
-3. Opcionalmente marque **Exibir na página de status**. O monitor começará a ser checado automaticamente.
+2. Entre em **Monitores → Novo monitor**. Escolha um nome, qualquer URL HTTPS pública válida de um serviço que você tenha autorização para monitorar, o intervalo e o limite de latência. Para um destino privado IPv4 (RFC1918), a interface exibirá uma prova de controle antes de iniciar checagens.
+3. Opcionalmente marque **Exibir na página de status**. O monitor começará a ser checado automaticamente quando o destino estiver autorizado pela política de rede.
 4. Deixe o processo aberto. Para encerrar, use Ctrl+C. Na próxima vez, basta `npm run local`.
 
-O SQLite é criado automaticamente na pasta `.hex-local/`, que começa vazia (nenhum site do autor é cadastrado), e guarda os dados no arquivo `hex.sqlite`. Não precisa instalar SQLite separadamente, Docker, PostgreSQL ou Wrangler, nem criar uma conta Cloudflare. Os domínios e a porta ficam registrados localmente na pasta, ignorada pelo Git. Caso precise mudar a porta ou autorizar novos domínios:
+O SQLite é criado automaticamente na pasta `.hex-local/`, que começa vazia (nenhum site do autor é cadastrado), e guarda os dados no arquivo `hex.sqlite`. Não precisa instalar SQLite separadamente, Docker, PostgreSQL ou Wrangler, nem criar uma conta Cloudflare. Os serviços cadastrados e a porta ficam registrados localmente na pasta, ignorada pelo Git. Para mudar a porta:
 
 ```bash
-npm run local -- --hosts meusite.dev,api.meusite.dev --port 15225
+npm run local -- --port 15225
 ```
 
 Use `--data-dir caminho` para uma instância com banco separado. O servidor local escuta exclusivamente em loopback; não o exponha por túnel ou proxy à internet. Quando o computador ou processo desliga, as checagens param. Para monitoramento externo contínuo, hospede a Hex em uma infraestrutura independente dos serviços monitorados.
+
+### Cadastro seguro de endereços
+
+A instalação local não exige lista de domínios no terminal ou configuração externa. Informe uma URL HTTPS, sem usuário/senha, parâmetros ou fragmentos. O cadastro só resolve DNS; não acessa o destino imediatamente.
+
+- A Hex revalida **todos** os endereços DNS em cada checagem e conecta via HTTPS a um IP já aprovado, preservando o hostname e a validação TLS do certificado. DNS misto público/privado, loopback, endereços de metadata, link-local, multicast, reservados e IPv6 não global são rejeitados; não há redirecionamentos nem ignorância de certificados.
+- Um serviço em rede IPv4 privada RFC1918 (10/8, 172.16/12, 192.168/16) precisa comprovar controle. No detalhe do monitor, copie o código aleatório e publique seu conteúdo exato no arquivo `/.well-known/hex-verification.txt` do **mesmo origin HTTPS** (incluindo a porta, se houver). Volte à Hex e clique em **Verificar controle**.
+- Somente essa verificação iniciada pelo proprietário utiliza GET e lê até 256 bytes do caminho fixo, com TLS válido e sem redirecionamento. O código expira em 30 minutos. Uma prova válida se vincula ao origin e ao conjunto de IPs resolvidos. Se o DNS mudar, as checagens privadas param e a interface solicita uma nova prova. Antes de comprovado o controle não são executados HEAD nem medições de disponibilidade. Remova o arquivo de prova quando a verificação for concluída.
+- A Hex monitora o endpoint HTTP por HTTPS, não substitui um monitor de rede interno. Endereços loopback, ULA IPv6 e os outros intervalos bloqueados não podem ser liberados por prova de controle. Não exponha a API local por proxy ou túnel.
 
 ## O que a Hex faz
 
@@ -74,12 +81,8 @@ O modo local é independente da Cloudflare. Se quiser manter o monitoramento ati
 
 1. Autentique o Wrangler: `npx wrangler login`.
 2. Crie um D1 dedicado: `npx wrangler d1 create hex-db --update-config=false`.
-3. Copie `wrangler.jsonc` para `wrangler.production.jsonc`, ignorado pelo Git. Substitua o ID placeholder pelo ID do D1 criado. Mude `HEX_ALLOWED_HOSTS` para **seus** domínios; altere `HEX_ORIGIN` para seu endereço HTTPS. Configure o domínio personalizado conforme [a documentação de Workers](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
-4. Aplique as migrações: `npx wrangler d1 migrations apply hex-db --remote --config wrangler.production.jsonc`. A primeira migration histórica contém os dois monitores de exemplo da instância do autor. **Somente no banco novo e vazio da sua própria instância**, remova esses registros antes do primeiro deploy:
-   ```bash
-   npx wrangler d1 execute hex-db --remote --config wrangler.production.jsonc --command "DELETE FROM monitors WHERE id IN ('8c8c3342-11b0-4a39-b4e2-000000000001','8c8c3342-11b0-4a39-b4e2-000000000002');"
-   ```
-   Nunca faça isso em um banco que já contém dados de produção.
+3. Copie `wrangler.jsonc` para `wrangler.production.jsonc`, ignorado pelo Git. Substitua o ID placeholder pelo ID do D1 criado. Mude `HEX_ALLOWED_HOSTS` (vazio por padrão) para **seus domínios públicos autorizados**; altere `HEX_ORIGIN` para seu endereço HTTPS. O Worker hospedado mantém essa lista e não permite monitoramento de redes privadas. Configure o domínio personalizado conforme [a documentação de Workers](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+4. Aplique as migrações: `npx wrangler d1 migrations apply hex-db --remote --config wrangler.production.jsonc`. Bancos novos começam vazios; bancos existentes mantêm seus registros.
 5. Configure uma credencial de proprietário forte (32 caracteres ou mais) como secret do Worker, nunca no código. `npx wrangler deploy --config wrangler.production.jsonc`, depois `npx wrangler secret put HEX_OWNER_TOKEN --config wrangler.production.jsonc`. Sem a credencial, a API privada fica bloqueada.
 6. Valide o HTTPS, a resposta 401 da API privada sem autenticação e uma execução do cron. Não adicione o domínio aos sites monitorados sem autorização.
 
@@ -105,7 +108,7 @@ npm run build
 npm run deploy:check
 ```
 
-Testes cobrem o servidor local e SQLite, o scheduler compartilhado, acesso privado, validação de domínios, incidente/recuperação e alertas Discord com fetch simulado. O teste D1 isolado usa a porta 15222 e nunca deve rodar contra dados reais. Os scripts de desenvolvimento anteriores no diretório `scripts/` são destinados à instância local emulada do autor, não são necessários para a instalação normal.
+Testes cobrem o servidor local e SQLite, o scheduler compartilhado, acesso privado, validação de endereços, DNS pinning, controle de rede privada, incidente/recuperação e alertas Discord com fetch simulado. O teste D1 isolado usa a porta 15222 e nunca deve rodar contra dados reais. Os scripts de desenvolvimento anteriores no diretório `scripts/` são destinados à instância local emulada do autor, não são necessários para a instalação normal.
 
 ## Escopo atual
 

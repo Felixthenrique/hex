@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const migrations = fileURLToPath(new URL('../worker/migrations/', import.meta.url));
-const seedIds = ['8c8c3342-11b0-4a39-b4e2-000000000001', '8c8c3342-11b0-4a39-b4e2-000000000002'];
 
 class Statement {
   constructor(db, sql, values = []) { this.db = db; this.sql = sql; this.values = values; }
@@ -30,13 +29,19 @@ export function openLocalDatabase(file) {
       sql.exec('BEGIN IMMEDIATE');
       try {
         sql.exec(readFileSync(new URL('../worker/migrations/' + name, import.meta.url), 'utf8'));
-        // 0001 was historically deployed with two demo monitors. Remove those seed
-        // rows in the same transaction, before a new local installation can run.
-        if (name === '0001_monitoring.sql') sql.prepare('DELETE FROM monitors WHERE id IN (?,?)').run(...seedIds);
         sql.prepare('INSERT INTO hex_local_migrations(name,applied_at) VALUES (?,?)').run(name, Date.now());
         sql.exec('COMMIT');
       } catch (error) { sql.exec('ROLLBACK'); throw error; }
     }
+    // Local-only policy table; Workers/D1 never use or expose LAN verification.
+    sql.exec(`CREATE TABLE IF NOT EXISTS hex_local_target_proofs (
+      monitor_id TEXT PRIMARY KEY REFERENCES monitors(id) ON DELETE CASCADE,
+      origin TEXT NOT NULL,
+      addresses TEXT NOT NULL,
+      challenge TEXT NOT NULL CHECK(length(challenge)=43),
+      expires_at INTEGER NOT NULL,
+      verified_at INTEGER
+    )`);
     return {
       prepare: statement => new Statement(sql, statement),
       async batch(statements) {
